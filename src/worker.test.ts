@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { createWorker } from './worker'
-import type { BrowserBridge, BrowserTarget, CollectionResult, SavedConnection, UsageState } from './protocol'
+import type { BrowserBridge, BrowserTarget, CollectionResult, JevUsageSummary, SavedConnection, UsageState } from './protocol'
 
 const FIRST_IDENTITY = 'a'.repeat(64)
 const SECOND_IDENTITY = 'b'.repeat(64)
@@ -14,6 +14,7 @@ class Browser implements BrowserBridge {
   accountingReads = 0
   changeScope = false
   beforeProbe: (() => Promise<void>) | null = null
+  collectorJev?: JevUsageSummary
 
   close(): void {
     this.live = null
@@ -48,7 +49,8 @@ class Browser implements BrowserBridge {
       ok: true,
       snapshot: {
         balanceUsd: 60, todayUsd: 5, monthUsd: 40,
-        updatedAt: Date.parse('2024-03-15T12:00:00Z'), periodDay: '2024-03-15', periodMonth: '2024-03'
+        updatedAt: Date.parse('2024-03-15T12:00:00Z'), periodDay: '2024-03-15', periodMonth: '2024-03',
+        ...(this.collectorJev ? { jev: this.collectorJev } : {})
       }
     }
   }
@@ -223,6 +225,107 @@ test('deactivation during confirmation cannot save a late identity or publish la
     assert.deepEqual(host.data().storage.connection, { ...browser.live, identityKey: null })
   } finally {
     release.resolve()
+    await worker.deactivate()
+  }
+})
+
+test('attaches local Jev usage when collector omits jev and updates concise status bar', async () => {
+  const browser = new Browser()
+  browser.live = { ...TARGET }
+  const host = hostWith(BOUND)
+  const calls: { periodDay: string; periodMonth: string }[] = []
+  const worker = await mountWorker(
+    createWorker(browser, ({ periodDay, periodMonth }) => {
+      calls.push({ periodDay, periodMonth })
+      return {
+        monthUsd: 1.25,
+        todayUsd: 0.25,
+        monthCalls: 10,
+        todayCalls: 2,
+        unpricedCalls: 0,
+        source: 'local-ledger',
+        status: 'ok'
+      }
+    }),
+    { host }
+  )
+  try {
+    const state = await stateOf(worker)
+    assert.equal(state.status, 'ready')
+    assert.equal(state.snapshot?.jev?.monthUsd, 1.25)
+    assert.deepEqual(calls, [{ periodDay: '2024-03-15', periodMonth: '2024-03' }])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const statusCalls = host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
+    const last = statusCalls[statusCalls.length - 1]
+    assert.equal(last.text, 'OG $40.00 / $60.00 (40.0%) · Jev $1.25')
+    assert.match(last.tooltip, /Jev-Omni/)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('local Jev reader failures degrade to unavailable without breaking OG status bar', async () => {
+  const browser = new Browser()
+  browser.live = { ...TARGET }
+  const host = hostWith(BOUND)
+  const worker = await mountWorker(
+    createWorker(browser, () => {
+      throw new Error('disk failure')
+    }),
+    { host }
+  )
+  try {
+    const state = await stateOf(worker)
+    assert.equal(state.status, 'ready')
+    assert.equal(state.snapshot?.monthUsd, 40)
+    assert.equal(state.snapshot?.jev?.status, 'unavailable')
+    assert.equal(state.snapshot?.jev?.monthUsd, null)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const statusCalls = host.callsOf('statusBar.update') as { text: string; tone: string }[]
+    const last = statusCalls[statusCalls.length - 1]
+    assert.equal(last.text, 'OG $40.00 / $60.00 (40.0%) · Jev —')
+    assert.equal(last.tone, 'neutral')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('preserves collector-provided OpenGateway Jev summary without calling local ledger', async () => {
+  const browser = new Browser()
+  browser.live = { ...TARGET }
+  browser.collectorJev = {
+    monthUsd: 2.5,
+    todayUsd: 0.5,
+    monthCalls: 0,
+    todayCalls: 0,
+    unpricedCalls: 0,
+    source: 'opengateway',
+    status: 'ok'
+  }
+  const host = hostWith(BOUND)
+  let localCalls = 0
+  const worker = await mountWorker(
+    createWorker(browser, () => {
+      localCalls += 1
+      return {
+        monthUsd: 99,
+        todayUsd: 99,
+        monthCalls: 1,
+        todayCalls: 1,
+        unpricedCalls: 0,
+        source: 'local-ledger',
+        status: 'ok'
+      }
+    }),
+    { host }
+  )
+  try {
+    const state = await stateOf(worker)
+    assert.equal(state.status, 'ready')
+    assert.equal(localCalls, 0)
+    assert.equal(state.snapshot?.jev?.source, 'opengateway')
+    assert.equal(state.snapshot?.jev?.monthUsd, 2.5)
+  } finally {
     await worker.deactivate()
   }
 })

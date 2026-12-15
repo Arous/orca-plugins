@@ -1,4 +1,4 @@
-import type { UsageSnapshot } from './protocol'
+import type { JevUsageSummary, UsageSnapshot } from './protocol'
 
 const GAUGE_CELLS = 5
 const FILLED = '■'
@@ -10,6 +10,12 @@ const usd2 = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 })
+const usd4 = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4
+})
 const usdDetail = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -19,6 +25,10 @@ const usdDetail = new Intl.NumberFormat('en-US', {
 const percent = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
+})
+const compactPercent = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1
 })
 const stamp = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
@@ -30,7 +40,7 @@ const stamp = new Intl.DateTimeFormat('ko-KR', {
   hourCycle: 'h23'
 })
 
-export type MonthShare = { ratio: number; gauge: string; percent: string }
+export type MonthShare = { ratio: number; gauge: string; percent: string; compactPercent: string }
 
 export function formatUsd2(value: number): string {
   return Number.isFinite(value) ? usd2.format(value) : '—'
@@ -40,6 +50,58 @@ export function formatUsdDetail(value: number): string {
   if (!Number.isFinite(value)) return '—'
   if (value !== 0 && Math.abs(value) < 0.000001) return `${value < 0 ? '-' : ''}<$0.000001`
   return usdDetail.format(value)
+}
+
+export function formatJevFooter(jev?: JevUsageSummary | null): string {
+  if (!jev || jev.status === 'zero') return 'Jev $0.00'
+  if (jev.status === 'unpriced') return `Jev 미확인(${jev.unpricedCalls})`
+  if (jev.status === 'unavailable' || jev.monthUsd == null || !Number.isFinite(jev.monthUsd)) return 'Jev —'
+  if (jev.monthUsd !== 0 && Math.abs(jev.monthUsd) < 0.0001) {
+    return `Jev ${jev.monthUsd < 0 ? '-' : ''}<$0.0001`
+  }
+  if (jev.monthUsd !== 0 && Math.abs(jev.monthUsd) < 0.01) {
+    return `Jev ${usd4.format(jev.monthUsd)}`
+  }
+  return `Jev ${formatUsd2(jev.monthUsd)}`
+}
+
+export function formatJevAmount(jev?: JevUsageSummary | null): string {
+  if (!jev || jev.status === 'zero') return '$0.00'
+  if (jev.status === 'unpriced') return `미확인 (${jev.unpricedCalls}건)`
+  if (jev.status === 'unavailable' || jev.monthUsd == null || !Number.isFinite(jev.monthUsd)) return '—'
+  return formatUsdDetail(jev.monthUsd)
+}
+
+function jevSourceLabel(source: JevUsageSummary['source']): string {
+  if (source === 'opengateway') return 'OpenGateway 집계'
+  if (source === 'local-ledger') return '로컬 원장'
+  return '로컬 원장 없음'
+}
+
+function jevStatusLabel(jev: JevUsageSummary): string {
+  if (jev.status === 'ok') return '정상'
+  if (jev.status === 'zero') return '사용 없음'
+  if (jev.status === 'unpriced') return `단가 미확인 ${jev.unpricedCalls}건`
+  return '조회 불가'
+}
+
+export function formatJevSummary(jev?: JevUsageSummary | null): string {
+  if (!jev || jev.status === 'zero') {
+    return '이번 달 $0.00 / 오늘 $0.00 · 호출 이번 달 0회 / 오늘 0회 · 로컬 원장 없음 · 사용 없음'
+  }
+  const monthText =
+    jev.status === 'unpriced'
+      ? `미확인(${jev.unpricedCalls}건)`
+      : jev.status === 'unavailable' || jev.monthUsd == null
+        ? '확인 불가'
+        : formatUsdDetail(jev.monthUsd)
+  const todayText =
+    jev.todayUsd != null && Number.isFinite(jev.todayUsd)
+      ? formatUsdDetail(jev.todayUsd)
+      : jev.status === 'unpriced'
+        ? '미확인'
+        : '확인 불가'
+  return `이번 달 ${monthText} / 오늘 ${todayText} · 호출 이번 달 ${jev.monthCalls}회 / 오늘 ${jev.todayCalls}회 · ${jevSourceLabel(jev.source)} · ${jevStatusLabel(jev)}`
 }
 
 // Month spend divided by month spend plus the current balance. It is not budget or top-up utilization,
@@ -52,15 +114,17 @@ export function monthShare(snapshot: Pick<UsageSnapshot, 'monthUsd' | 'balanceUs
   if (!Number.isFinite(total) || total <= 0) return null
   const ratio = monthUsd / total
   if (!(ratio >= 0 && ratio <= 1)) return null
-  return { ratio, gauge: gaugeOf(ratio), percent: percentOf(ratio) }
+  return {
+    ratio,
+    gauge: gaugeOf(ratio),
+    percent: percentOf(ratio),
+    compactPercent: compactPercentOf(ratio)
+  }
 }
 
 export function footerText(snapshot: UsageSnapshot): string {
-  const amounts = `${formatUsd2(snapshot.monthUsd)} / ${formatUsd2(snapshot.balanceUsd)}`
   const share = monthShare(snapshot)
-  return share
-    ? `OG 이번 달 ${amounts} [${share.gauge}] ${share.percent}`
-    : `OG 이번 달 ${amounts} · 비중 —`
+  return `OG ${formatUsd2(snapshot.monthUsd)} / ${formatUsd2(snapshot.balanceUsd)} (${share ? share.compactPercent : '—'}) · ${formatJevFooter(snapshot.jev)}`
 }
 
 export function footerTooltip(snapshot: UsageSnapshot): string {
@@ -73,6 +137,7 @@ export function footerTooltip(snapshot: UsageSnapshot): string {
     `이번 달 사용 ${formatUsd2(snapshot.monthUsd)} / 현재 잔액 ${formatUsd2(snapshot.balanceUsd)}`,
     `사용 비중 ${share ? share.percent : '계산 불가'} (이번 달 사용액 ÷ (이번 달 사용액 + 현재 잔액))`,
     `오늘 (${snapshot.periodDay.trim() || '—'}) ${formatUsdDetail(snapshot.todayUsd)}`,
+    `Jev-Omni · ${formatJevSummary(snapshot.jev)}`,
     `기간 ${snapshot.periodMonth.trim() || '—'} (KST) · 업데이트 ${updated}`,
     '비중은 월 예산이나 최초 충전 금액 기준이 아닙니다 · 5분 자동 갱신'
   ].join('\n')
@@ -89,4 +154,10 @@ function percentOf(ratio: number): string {
   // Clamp just below 100 so rounding cannot claim a full share before the balance is truly exhausted.
   const value = ratio >= 1 ? 100 : Math.min(99.99, Math.round(ratio * 10000) / 100)
   return `${percent.format(value)}%`
+}
+
+function compactPercentOf(ratio: number): string {
+  if (ratio >= 1) return '100%'
+  const value = Math.min(99.9, Math.round(ratio * 1000) / 10)
+  return `${compactPercent.format(value)}%`
 }

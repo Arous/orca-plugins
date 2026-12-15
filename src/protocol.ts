@@ -1,3 +1,13 @@
+export interface JevUsageSummary {
+  monthUsd: number | null
+  todayUsd: number | null
+  monthCalls: number
+  todayCalls: number
+  unpricedCalls: number
+  source: 'opengateway' | 'local-ledger' | 'none'
+  status: 'ok' | 'unpriced' | 'zero' | 'unavailable'
+}
+
 export interface UsageSnapshot {
   balanceUsd: number
   todayUsd: number
@@ -5,6 +15,7 @@ export interface UsageSnapshot {
   updatedAt: number
   periodDay: string
   periodMonth: string
+  jev?: JevUsageSummary
 }
 
 export type CollectionError =

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "opengateway-usage",
   "name": "OpenGateway Usage",
-  "version": "0.2.0",
-  "description": "OpenGateway 연결을 자동 복구하고 이번 달 사용액 / 잔액과 사용 비중을 표시합니다.",
+  "version": "0.3.0",
+  "description": "OpenGateway 연결을 자동 복구하고 이번 달 사용액 / 잔액(비율)과 Jev-Omni 사용 비용을 표시합니다.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -28,7 +28,7 @@
         "id": "usage",
         "text": "OG 연결 중",
         "icon": "gauge",
-        "tooltip": "OpenGateway · 이번 달 사용액 / 현재 잔액 · 사용 비중",
+        "tooltip": "OpenGateway · 이번 달 사용액 / 현재 잔액 (사용 비중) · Jev-Omni 사용 비용",
         "command": "refresh"
       }
     ]
