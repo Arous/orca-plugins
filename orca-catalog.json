@@ -18,9 +18,9 @@
       ],
       "releases": [
         {
-          "version": "0.2.0",
-          "commit": "180acc8800d77ee7c3d0c201178d4d25714a5e51",
-          "contentHash": "a47a15592d877f72a68d00002a0398cb1b24dc70a53bddc65e1a4fe5d6402393",
+          "version": "0.3.0",
+          "commit": "4cb45e74df3fadffdff205e40aea63fca37a2730",
+          "contentHash": "5ca2f386962c315c311c5fb057cf4c3667efaa049580475c7fab060a940fab9c",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.248",
           "name": "OpenGateway Usage",
