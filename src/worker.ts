@@ -1,7 +1,16 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { browserBridge } from './browser'
+import { readLocalJevUsage } from './jev-ledger'
 import { footerText, footerTooltip } from './presentation'
-import type { BrowserBridge, BrowserTarget, CollectionError, CollectionResult, SavedConnection, UsageState } from './protocol'
+import type {
+  BrowserBridge,
+  BrowserTarget,
+  CollectionError,
+  CollectionResult,
+  JevUsageSummary,
+  SavedConnection,
+  UsageState
+} from './protocol'
 
 const CONNECTION = 'connection'
 const LEGACY_TAB = 'selected-tab-id'
@@ -37,7 +46,7 @@ function savedConnection(value: unknown): SavedConnection | null {
   return { tabId: saved.tabId, profileId: saved.profileId, worktreeId: saved.worktreeId, identityKey: saved.identityKey }
 }
 
-export function createWorker(bridge: BrowserBridge) {
+export function createWorker(bridge: BrowserBridge, readJev = readLocalJevUsage) {
   let stop: (() => void) | undefined
 
   function activate(orca: OrcaWorkerApi): void {
@@ -145,8 +154,26 @@ export function createWorker(bridge: BrowserBridge) {
     function apply(result: CollectionResult, changed = false): void {
       if (stopped) return
       if (result.ok) {
+        let snapshot = result.snapshot
+        if (!snapshot.jev) {
+          let jev: JevUsageSummary
+          try {
+            jev = readJev({ periodDay: snapshot.periodDay, periodMonth: snapshot.periodMonth })
+          } catch {
+            jev = {
+              monthUsd: null,
+              todayUsd: null,
+              monthCalls: 0,
+              todayCalls: 0,
+              unpricedCalls: 0,
+              source: 'local-ledger',
+              status: 'unavailable'
+            }
+          }
+          snapshot = { ...snapshot, jev }
+        }
         state = {
-          ...state, status: 'ready', snapshot: result.snapshot, canConnect: false, confirmationKey: null,
+          ...state, status: 'ready', snapshot, canConnect: false, confirmationKey: null,
           message: '조회 완료 · USD · Asia/Seoul 기준'
         }
       } else if (result.code === 'connection-required') {

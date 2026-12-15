@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { collectUsage } from './collector'
-import type { BrowserBridge, BrowserTarget, CollectionError, CollectionResult } from './protocol'
+import type { BrowserBridge, BrowserTarget, CollectionError, CollectionResult, JevUsageSummary } from './protocol'
 
 const CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const ORIGIN = 'https://opengateway.ai'
@@ -166,6 +166,31 @@ export const browserBridge: BrowserBridge = {
       typeof snapshot.periodMonth !== 'string' || !/^\d{4}-\d{2}$/.test(snapshot.periodMonth)) {
       return { ok: false, code: 'unexpected-response' }
     }
+    let jev: JevUsageSummary | undefined
+    if (snapshot.jev !== undefined) {
+      const rawJev = snapshot.jev
+      if (
+        !object(rawJev) ||
+        !(rawJev.monthUsd === null || (typeof rawJev.monthUsd === 'number' && Number.isFinite(rawJev.monthUsd))) ||
+        !(rawJev.todayUsd === null || (typeof rawJev.todayUsd === 'number' && Number.isFinite(rawJev.todayUsd))) ||
+        typeof rawJev.monthCalls !== 'number' || !Number.isFinite(rawJev.monthCalls) || rawJev.monthCalls < 0 ||
+        typeof rawJev.todayCalls !== 'number' || !Number.isFinite(rawJev.todayCalls) || rawJev.todayCalls < 0 ||
+        typeof rawJev.unpricedCalls !== 'number' || !Number.isFinite(rawJev.unpricedCalls) || rawJev.unpricedCalls < 0 ||
+        (rawJev.source !== 'opengateway' && rawJev.source !== 'local-ledger' && rawJev.source !== 'none') ||
+        (rawJev.status !== 'ok' && rawJev.status !== 'unpriced' && rawJev.status !== 'zero' && rawJev.status !== 'unavailable')
+      ) {
+        return { ok: false, code: 'unexpected-response' }
+      }
+      jev = {
+        monthUsd: rawJev.monthUsd,
+        todayUsd: rawJev.todayUsd,
+        monthCalls: rawJev.monthCalls,
+        todayCalls: rawJev.todayCalls,
+        unpricedCalls: rawJev.unpricedCalls,
+        source: rawJev.source,
+        status: rawJev.status
+      }
+    }
     return {
       ok: true,
       snapshot: {
@@ -174,7 +199,8 @@ export const browserBridge: BrowserBridge = {
         monthUsd: snapshot.monthUsd as number,
         updatedAt: snapshot.updatedAt as number,
         periodDay: snapshot.periodDay,
-        periodMonth: snapshot.periodMonth
+        periodMonth: snapshot.periodMonth,
+        ...(jev ? { jev } : {})
       }
     }
   },

@@ -248,3 +248,82 @@ test('a newly loading Clerk can become ready before the identity probe', async (
   assert.equal(state.tokens, 0)
   assert.equal(state.calls.length, 0)
 })
+
+test('attaches jev usage when both day and month spend-analysis expose finite jev-omni breakdown', async () => {
+  const { result } = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 1.5 } },
+          byModel: [{ model: 'sionic-ai/jev-omni', spend: 0.25 }, { model: 'deepseek/v4', spend: 1.25 }],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 7.25 } },
+          breakdown: [{ modelName: 'opengateway/sionic-ai/jev-omni', spend: 1.75 }],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 1.5,
+      monthUsd: 7.25,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+      jev: {
+        monthUsd: 1.75,
+        todayUsd: 0.25,
+        monthCalls: 0,
+        todayCalls: 0,
+        unpricedCalls: 0,
+        source: 'opengateway',
+        status: 'ok',
+      },
+    },
+  })
+})
+
+test('omits jev when breakdown is partial or lacks finite spend', async () => {
+  const { result } = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 1.5 } },
+          models: [{ model: 'deepseek/v4', spend: 1.5 }],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 7.25 } },
+          models: [{ model: 'sionic-ai/jev-omni', spend: 1.75 }],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 1.5,
+      monthUsd: 7.25,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+    },
+  })
+})

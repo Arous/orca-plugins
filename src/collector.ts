@@ -1,4 +1,4 @@
-import type { CollectionError, CollectionResult } from './protocol'
+import type { CollectionError, CollectionResult, JevUsageSummary } from './protocol'
 
 // This function is serialized into the authenticated console page; keep all runtime dependencies inside it.
 export async function collectUsage(expectedIdentity: string | null): Promise<CollectionResult> {
@@ -125,7 +125,30 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
       if (!record(team)) return fail('unexpected-response')
       const balance = money(team.balance)
       if (balance === null) return fail('unexpected-response')
-      const spend = async (start: number): Promise<{ value?: number; error?: CollectionError }> => {
+      const jevSpend = (data: Record<string, unknown>): number | null => {
+        const totals = record(data.totals) ? data.totals : null
+        const lists = [
+          data.models, data.byModel, data.breakdown,
+          totals?.models, totals?.byModel, totals?.breakdown,
+        ]
+        for (const list of lists) {
+          if (!Array.isArray(list)) continue
+          let found = false
+          let total = 0
+          for (const item of list) {
+            if (!record(item)) continue
+            const name = [item.model, item.modelId, item.modelName, item.name, item.id]
+              .find((value): value is string => typeof value === 'string')
+            if (!name || !/jev-omni/i.test(name)) continue
+            if (typeof item.spend !== 'number' || !Number.isFinite(item.spend)) return null
+            total += item.spend
+            found = true
+          }
+          if (found) return total
+        }
+        return null
+      }
+      const spend = async (start: number): Promise<{ value?: number; jev?: number | null; error?: CollectionError }> => {
         const startIso = new Date(start).toISOString()
         const endIso = new Date(initial.end).toISOString()
         const query = `?startTime=${encodeURIComponent(startIso)}&endTime=${encodeURIComponent(endIso)}&bucket=DAY`
@@ -140,7 +163,7 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
             typeof data.totals.current.spend !== 'number' || !Number.isFinite(data.totals.current.spend)) {
           return { error: 'unexpected-response' }
         }
-        return { value: data.totals.current.spend }
+        return { value: data.totals.current.spend, jev: jevSpend(data) }
       }
       const today = await spend(initial.start)
       if (today.error) return fail(today.error)
@@ -149,7 +172,29 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
       if (!unchanged()) return fail('account-changed')
       const updatedAt = Date.now()
       if (period(updatedAt).day !== initial.day) return fail('period-changed')
-      return { ok: true, snapshot: { balanceUsd: balance, todayUsd: today.value!, monthUsd: month.value!, updatedAt, periodDay: initial.day, periodMonth: initial.month } }
+      const jev: JevUsageSummary | undefined = today.jev != null && month.jev != null
+        ? {
+            monthUsd: month.jev,
+            todayUsd: today.jev,
+            monthCalls: 0,
+            todayCalls: 0,
+            unpricedCalls: 0,
+            source: 'opengateway',
+            status: 'ok'
+          }
+        : undefined
+      return {
+        ok: true,
+        snapshot: {
+          balanceUsd: balance,
+          todayUsd: today.value!,
+          monthUsd: month.value!,
+          updatedAt,
+          periodDay: initial.day,
+          periodMonth: initial.month,
+          ...(jev ? { jev } : {})
+        }
+      }
     } catch {
       if (!unchanged()) return fail('account-changed')
       if (!currentPeriod()) return fail('period-changed')

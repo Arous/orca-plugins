@@ -17,7 +17,7 @@ import {
   type Tone
 } from 'orca'
 import type { UsageState } from './protocol'
-import { formatUsdDetail, monthShare } from './presentation'
+import { formatJevAmount, formatJevSummary, formatUsdDetail, monthShare } from './presentation'
 
 type Action = 'get' | 'refresh' | 'open' | 'connect'
 type Notice = { tone: Tone; title: string; text: string }
@@ -176,6 +176,16 @@ export default function Panel() {
               {share
                 ? `[${share.gauge}] 사용액 ÷ (사용액 + 잔액)`
                 : '사용액 ÷ (사용액 + 잔액) 기준으로 계산할 수 없습니다.'}
+            </Text>
+          </Stack>
+          <Separator />
+          <Stack gap="none">
+            <Row justify="between" gap="sm">
+              <Text size="sm">Jev-Omni 사용 비용</Text>
+              <Text weight="semibold">{formatJevAmount(snapshot.jev)}</Text>
+            </Row>
+            <Text muted size="xs">
+              {formatJevSummary(snapshot.jev)}
             </Text>
           </Stack>
           <Text muted size="xs">

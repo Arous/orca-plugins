@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { monthShare } from './presentation'
+import { footerText, footerTooltip, formatJevFooter, monthShare } from './presentation'
+import type { JevUsageSummary, UsageSnapshot } from './protocol'
 
 const shareOf = (monthUsd: number, balanceUsd: number) => monthShare({ monthUsd, balanceUsd })
 
@@ -41,4 +42,63 @@ test('zero spend with a positive balance is an empty gauge at 0 percent', () => 
   assert.equal(share?.ratio, 0)
   assert.equal(share?.gauge, '□□□□□')
   assert.equal(share?.percent, '0.00%')
+  assert.equal(share?.compactPercent, '0.0%')
+})
+
+test('compactPercent uses 1 decimal place and clamps below 100% to 99.9%', () => {
+  assert.equal(shareOf(40, 60)?.compactPercent, '40.0%')
+  assert.equal(shareOf(40, 0)?.compactPercent, '100%')
+  assert.equal(shareOf(999.99, 0.01)?.compactPercent, '99.9%')
+})
+
+test('formatJevFooter handles zero, sub-cent, normal, unpriced, and unavailable states', () => {
+  const base: JevUsageSummary = {
+    monthUsd: 0,
+    todayUsd: 0,
+    monthCalls: 0,
+    todayCalls: 0,
+    unpricedCalls: 0,
+    source: 'local-ledger',
+    status: 'ok'
+  }
+  assert.equal(formatJevFooter(undefined), 'Jev $0.00')
+  assert.equal(formatJevFooter({ ...base, status: 'zero', source: 'none' }), 'Jev $0.00')
+  assert.equal(formatJevFooter({ ...base, status: 'unpriced', monthUsd: null, unpricedCalls: 3 }), 'Jev 미확인(3)')
+  assert.equal(formatJevFooter({ ...base, status: 'unavailable', monthUsd: null }), 'Jev —')
+  assert.equal(formatJevFooter({ ...base, monthUsd: null }), 'Jev —')
+  assert.equal(formatJevFooter({ ...base, monthUsd: 0.00004 }), 'Jev <$0.0001')
+  assert.equal(formatJevFooter({ ...base, monthUsd: 0.0042 }), 'Jev $0.0042')
+  assert.equal(formatJevFooter({ ...base, monthUsd: 1.25 }), 'Jev $1.25')
+})
+
+test('footerText and footerTooltip format concise status bar and Jev-Omni summary', () => {
+  const snapshot: UsageSnapshot = {
+    balanceUsd: 60,
+    todayUsd: 5,
+    monthUsd: 40,
+    updatedAt: Date.parse('2026-12-16T03:00:00.000Z'),
+    periodDay: '2026-12-16',
+    periodMonth: '2026-12',
+    jev: {
+      monthUsd: 0.0042,
+      todayUsd: 0.0012,
+      monthCalls: 12,
+      todayCalls: 3,
+      unpricedCalls: 0,
+      source: 'local-ledger',
+      status: 'ok'
+    }
+  }
+  assert.equal(footerText(snapshot), 'OG $40.00 / $60.00 (40.0%) · Jev $0.0042')
+  const tip = footerTooltip(snapshot)
+  assert.match(tip, /Jev-Omni/)
+  assert.match(tip, /\$0\.0042/)
+  assert.match(tip, /\$0\.0012/)
+  assert.match(tip, /12회.*3회/)
+  assert.match(tip, /로컬 원장/)
+
+  assert.equal(
+    footerText({ ...snapshot, monthUsd: 0, balanceUsd: 0, jev: undefined }),
+    'OG $0.00 / $0.00 (—) · Jev $0.00'
+  )
 })
