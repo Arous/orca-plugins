@@ -18,9 +18,9 @@
       ],
       "releases": [
         {
-          "version": "0.3.0",
-          "commit": "4cb45e74df3fadffdff205e40aea63fca37a2730",
-          "contentHash": "5ca2f386962c315c311c5fb057cf4c3667efaa049580475c7fab060a940fab9c",
+          "version": "0.3.1",
+          "commit": "db8ca8a96a86695fc69ecaf20f9e8e1dc0c0d683",
+          "contentHash": "0b4369d0e52a189ad6c4c9f0a16556ae4c6f4d9e25b439680106475248c83caf",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.248",
           "name": "OpenGateway Usage",
@@ -81,71 +81,6 @@
             }
           ],
           "capabilities": [
-            "settings:own"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "arous.intake-desk-console",
-      "source": {
-        "kind": "git",
-        "url": "https://github.com/Arous/orca-plugins.git",
-        "ref": "master",
-        "path": "plugins/intake-desk-console"
-      },
-      "description": "Orca 사이드바에서 Intake Desk 구독 Quota·종량제 비용, 승인 대기 큐, 도메인별 병렬 워커를 관제합니다.",
-      "categories": [
-        "panels",
-        "status-bar",
-        "agents"
-      ],
-      "releases": [
-        {
-          "version": "0.1.1",
-          "commit": "d2fc919113a9b400d80b84b1c967dc0fb527ac20",
-          "contentHash": "23d1f6dd05186cd4e20822558bb890b766a3ff03c8473f2fdb604b4800594308",
-          "execution": "trusted-worker",
-          "minimumOrca": "1.4.259",
-          "name": "Intake Desk Console",
-          "contributes": [
-            {
-              "kind": "panels",
-              "name": "Intake Desk"
-            },
-            {
-              "kind": "commands",
-              "name": "Intake Desk 상태 새로고침"
-            },
-            {
-              "kind": "events",
-              "name": "agent.status.changed"
-            },
-            {
-              "kind": "events",
-              "name": "workspace.created"
-            },
-            {
-              "kind": "events",
-              "name": "workspace.removed"
-            },
-            {
-              "kind": "events",
-              "name": "workspace.changed"
-            },
-            {
-              "kind": "statusBarItems",
-              "name": "Desk 확인 중"
-            }
-          ],
-          "capabilities": [
-            "workspace:read",
-            "workspace:write",
-            "agent:read",
-            "agent:launch",
-            "terminal:send",
-            "notifications:show",
-            "storage:own",
             "settings:own"
           ]
         }
