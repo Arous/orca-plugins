@@ -14,6 +14,8 @@ class Browser implements BrowserBridge {
   accountingReads = 0
   changeScope = false
   beforeProbe: (() => Promise<void>) | null = null
+  beforeCollect: (() => Promise<void>) | null = null
+  nextResult: CollectionResult | null = null
   collectorJev?: JevUsageSummary
 
   close(): void {
@@ -44,6 +46,12 @@ class Browser implements BrowserBridge {
       return { ok: false, code: 'connection-required', identityKey: this.identity }
     }
     if (identityKey !== this.identity) return { ok: false, code: 'account-changed' }
+    await this.beforeCollect?.()
+    if (this.nextResult) {
+      const reply = this.nextResult
+      this.nextResult = null
+      return reply
+    }
     this.accountingReads += 1
     return {
       ok: true,
@@ -64,10 +72,18 @@ async function stateOf(worker: TestWorker): Promise<UsageState> {
   throw new Error('Synthetic worker did not settle')
 }
 
-function hostWith(connection?: SavedConnection) {
+function hostWith(connection?: SavedConnection, statusBarUpdate?: (args: { text: string; tooltip: string }) => unknown) {
   return mockHost({
     capabilities: ['storage:own'],
-    storage: connection ? { connection: { ...connection } } : { 'selected-tab-id': 'closed-legacy-page' }
+    storage: connection ? { connection: { ...connection } } : { 'selected-tab-id': 'closed-legacy-page' },
+    results: {
+      'statusBar.update': (args: unknown) => {
+        const item = args as { text: string; tooltip: string }
+        assert.ok(item.text.length <= 64, `statusBar text length ${item.text.length} > 64`)
+        assert.ok(item.tooltip.length <= 256, `statusBar tooltip length ${item.tooltip.length} > 256`)
+        return statusBarUpdate ? statusBarUpdate(item) : undefined
+      }
+    }
   })
 }
 
@@ -325,6 +341,68 @@ test('preserves collector-provided OpenGateway Jev summary without calling local
     assert.equal(localCalls, 0)
     assert.equal(state.snapshot?.jev?.source, 'opengateway')
     assert.equal(state.snapshot?.jev?.monthUsd, 2.5)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('refresh preserves ready snapshot and status bar while refreshing, then clears on error', async () => {
+  const browser = new Browser()
+  browser.live = { ...TARGET }
+  const host = hostWith(BOUND)
+  const worker = await mountWorker(createWorker(browser), { host })
+  try {
+    const initial = await stateOf(worker)
+    assert.equal(initial.status, 'ready')
+    assert.ok(initial.snapshot)
+
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    browser.beforeCollect = async () => {
+      entered.resolve()
+      await release.promise
+    }
+
+    const refreshingState = await worker.request('usage.refresh')
+    await entered.promise
+    assert.equal(refreshingState.status, 'ready')
+    assert.equal(refreshingState.refreshing, true)
+    assert.deepEqual(refreshingState.snapshot, initial.snapshot)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const statusDuringRefresh = host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
+    const lastDuring = statusDuringRefresh[statusDuringRefresh.length - 1]
+    assert.match(lastDuring.text, /^OG \$40\.00 \/ \$60\.00/)
+    assert.doesNotMatch(lastDuring.text, /조회 중/)
+
+    browser.beforeCollect = null
+    browser.nextResult = { ok: false, code: 'network-error' }
+    release.resolve()
+    const failed = await stateOf(worker)
+    assert.equal(failed.status, 'error')
+    assert.equal(failed.snapshot, null)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('status bar update failure logs sanitized error code without leaking message data', async () => {
+  const browser = new Browser()
+  browser.live = { ...TARGET }
+  const host = hostWith(BOUND, () => {
+    const err = Object.assign(new Error('sensitive $9999.99 account-secret'), {
+      name: 'ZodError',
+      issues: [{ code: 'too_big', path: ['tooltip'], message: 'sensitive $9999.99 account-secret' }]
+    })
+    throw err
+  })
+  const worker = await mountWorker(createWorker(browser), { host })
+  try {
+    await stateOf(worker)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const logs = worker.logs.join('\n')
+    assert.match(logs, /OpenGateway status bar update failed \(ZodError:too_big@tooltip\); no account data logged\./)
+    assert.equal(logs.includes('9999.99'), false)
+    assert.equal(logs.includes('account-secret'), false)
   } finally {
     await worker.deactivate()
   }

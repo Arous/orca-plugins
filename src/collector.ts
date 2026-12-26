@@ -125,30 +125,50 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
       if (!record(team)) return fail('unexpected-response')
       const balance = money(team.balance)
       if (balance === null) return fail('unexpected-response')
-      const jevSpend = (data: Record<string, unknown>): number | null => {
+      const jevMetric = (data: Record<string, unknown>): { found: boolean; spend: number; calls: number } | null => {
         const totals = record(data.totals) ? data.totals : null
         const lists = [
           data.models, data.byModel, data.breakdown,
           totals?.models, totals?.byModel, totals?.breakdown,
         ]
+        let hasBreakdown = false
         for (const list of lists) {
           if (!Array.isArray(list)) continue
+          hasBreakdown = true
           let found = false
-          let total = 0
+          let spend = 0
+          let calls = 0
           for (const item of list) {
             if (!record(item)) continue
             const name = [item.model, item.modelId, item.modelName, item.name, item.id]
               .find((value): value is string => typeof value === 'string')
             if (!name || !/jev-omni/i.test(name)) continue
-            if (typeof item.spend !== 'number' || !Number.isFinite(item.spend)) return null
-            total += item.spend
+            const current = record(item.current) ? item.current : null
+            const rawSpend = typeof item.spend === 'number'
+              ? item.spend
+              : current && typeof current.spend === 'number'
+                ? current.spend
+                : null
+            if (rawSpend === null || !Number.isFinite(rawSpend)) return null
+            const rawCalls = typeof item.billedCalls === 'number'
+              ? item.billedCalls
+              : typeof item.calls === 'number'
+                ? item.calls
+                : current && typeof current.billedCalls === 'number'
+                  ? current.billedCalls
+                  : current && typeof current.calls === 'number'
+                    ? current.calls
+                    : 0
+            const clampedCalls = Number.isFinite(rawCalls) && rawCalls > 0 ? Math.trunc(rawCalls) : 0
+            spend += rawSpend
+            calls += clampedCalls
             found = true
           }
-          if (found) return total
+          if (found) return { found: true, spend, calls }
         }
-        return null
+        return hasBreakdown ? { found: false, spend: 0, calls: 0 } : null
       }
-      const spend = async (start: number): Promise<{ value?: number; jev?: number | null; error?: CollectionError }> => {
+      const spend = async (start: number): Promise<{ value?: number; jev?: { found: boolean; spend: number; calls: number } | null; error?: CollectionError }> => {
         const startIso = new Date(start).toISOString()
         const endIso = new Date(initial.end).toISOString()
         const query = `?startTime=${encodeURIComponent(startIso)}&endTime=${encodeURIComponent(endIso)}&bucket=DAY`
@@ -163,7 +183,7 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
             typeof data.totals.current.spend !== 'number' || !Number.isFinite(data.totals.current.spend)) {
           return { error: 'unexpected-response' }
         }
-        return { value: data.totals.current.spend, jev: jevSpend(data) }
+        return { value: data.totals.current.spend, jev: jevMetric(data) }
       }
       const today = await spend(initial.start)
       if (today.error) return fail(today.error)
@@ -172,17 +192,22 @@ export async function collectUsage(expectedIdentity: string | null): Promise<Col
       if (!unchanged()) return fail('account-changed')
       const updatedAt = Date.now()
       if (period(updatedAt).day !== initial.day) return fail('period-changed')
-      const jev: JevUsageSummary | undefined = today.jev != null && month.jev != null
-        ? {
-            monthUsd: month.jev,
-            todayUsd: today.jev,
-            monthCalls: 0,
-            todayCalls: 0,
-            unpricedCalls: 0,
-            source: 'opengateway',
-            status: 'ok'
-          }
-        : undefined
+      let jev: JevUsageSummary | undefined
+      if (month.jev?.found && today.jev != null) {
+        const todayUsd = today.jev.found ? today.jev.spend : 0
+        const todayCalls = today.jev.found ? today.jev.calls : 0
+        const monthUsd = month.jev.spend
+        const monthCalls = month.jev.calls
+        jev = {
+          monthUsd,
+          todayUsd,
+          monthCalls,
+          todayCalls,
+          unpricedCalls: 0,
+          source: 'opengateway',
+          status: monthUsd === 0 && monthCalls === 0 && todayUsd === 0 && todayCalls === 0 ? 'zero' : 'ok'
+        }
+      }
       return {
         ok: true,
         snapshot: {

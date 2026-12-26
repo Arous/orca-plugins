@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "opengateway-usage",
   "name": "OpenGateway Usage",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "OpenGateway 연결을 자동 복구하고 이번 달 사용액 / 잔액(비율)과 Jev-Omni 사용 비용을 표시합니다.",
   "engines": {
     "orca": ">=1.4.248"

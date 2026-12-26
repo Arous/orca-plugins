@@ -1,5 +1,14 @@
 import { assert, test } from 'orca/testing'
-import { footerText, footerTooltip, formatJevFooter, monthShare } from './presentation'
+import {
+  clampDisplayText,
+  footerText,
+  footerTooltip,
+  formatJevFooter,
+  formatJevTooltip,
+  monthShare,
+  STATUS_BAR_TEXT_MAX,
+  STATUS_BAR_TOOLTIP_MAX
+} from './presentation'
 import type { JevUsageSummary, UsageSnapshot } from './protocol'
 
 const shareOf = (monthUsd: number, balanceUsd: number) => monthShare({ monthUsd, balanceUsd })
@@ -90,15 +99,69 @@ test('footerText and footerTooltip format concise status bar and Jev-Omni summar
     }
   }
   assert.equal(footerText(snapshot), 'OG $40.00 / $60.00 (40.0%) · Jev $0.0042')
+  assert.ok(footerText(snapshot).length <= STATUS_BAR_TEXT_MAX)
   const tip = footerTooltip(snapshot)
+  assert.ok(tip.length <= STATUS_BAR_TOOLTIP_MAX)
+  assert.equal(tip.split('\n').length, 5)
   assert.match(tip, /Jev-Omni/)
   assert.match(tip, /\$0\.0042/)
   assert.match(tip, /\$0\.0012/)
-  assert.match(tip, /12회.*3회/)
-  assert.match(tip, /로컬 원장/)
+  assert.match(tip, /\(12\/3회\)/)
 
   assert.equal(
     footerText({ ...snapshot, monthUsd: 0, balanceUsd: 0, jev: undefined }),
     'OG $0.00 / $0.00 (—) · Jev $0.00'
   )
+})
+
+test('clampDisplayText enforces bounds safely', () => {
+  assert.equal(clampDisplayText('hello', 0), '')
+  assert.equal(clampDisplayText('hello', -3), '')
+  assert.equal(clampDisplayText('hello', 5), 'hello')
+  assert.equal(clampDisplayText('hello', 1), '…')
+  assert.equal(clampDisplayText('hello world', 7), 'hello …'.replace(' …', '…'))
+  assert.equal(clampDisplayText('abcd efgh', 6), 'abcd…')
+})
+
+test('formatJevTooltip and display limits hold across all Jev states and extreme inputs', () => {
+  const baseSnapshot: UsageSnapshot = {
+    balanceUsd: 123456.78,
+    todayUsd: 98765.432198,
+    monthUsd: 654321.99,
+    updatedAt: Date.parse('2026-12-16T03:00:00.000Z'),
+    periodDay: '2026-12-16-extended-synthetic-label-'.repeat(4),
+    periodMonth: '2026-12-extended-synthetic-month-'.repeat(4)
+  }
+  const jevStates: (JevUsageSummary | undefined)[] = [
+    undefined,
+    { monthUsd: 0, todayUsd: 0, monthCalls: 0, todayCalls: 0, unpricedCalls: 0, source: 'none', status: 'zero' },
+    { monthUsd: null, todayUsd: null, monthCalls: 3, todayCalls: 1, unpricedCalls: 3, source: 'local-ledger', status: 'unpriced' },
+    { monthUsd: null, todayUsd: null, monthCalls: 0, todayCalls: 0, unpricedCalls: 0, source: 'local-ledger', status: 'unavailable' },
+    { monthUsd: 0.000042, todayUsd: 0.000001, monthCalls: 999999, todayCalls: 12345, unpricedCalls: 0, source: 'opengateway', status: 'ok' },
+    { monthUsd: 123456.789123, todayUsd: 98765.4321, monthCalls: 500000, todayCalls: 5000, unpricedCalls: 0, source: 'opengateway', status: 'ok' }
+  ]
+
+  assert.equal(formatJevTooltip(undefined), '사용 없음 ($0.00)')
+  assert.equal(formatJevTooltip(jevStates[1]), '사용 없음 ($0.00)')
+  assert.equal(formatJevTooltip(jevStates[2]), '미확인(3건)')
+  assert.equal(formatJevTooltip(jevStates[3]), '조회 불가')
+  assert.equal(formatJevTooltip(jevStates[4]), '월 $0.000042 / 오늘 $0.000001 (999999/12345회)')
+
+  for (const jev of jevStates) {
+    const normal = {
+      balanceUsd: 60,
+      todayUsd: 5,
+      monthUsd: 40,
+      updatedAt: baseSnapshot.updatedAt,
+      periodDay: '2026-12-16',
+      periodMonth: '2026-12',
+      jev
+    }
+    assert.ok(footerText(normal).length <= 64, `text exceeded 64: ${footerText(normal)}`)
+    assert.ok(footerTooltip(normal).length <= 256, `tooltip exceeded 256: ${footerTooltip(normal)}`)
+
+    const extreme = { ...baseSnapshot, jev }
+    assert.ok(footerText(extreme).length <= 64, `extreme text exceeded 64: ${footerText(extreme)}`)
+    assert.ok(footerTooltip(extreme).length <= 256, `extreme tooltip exceeded 256: ${footerTooltip(extreme)}`)
+  }
 })

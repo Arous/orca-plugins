@@ -1,7 +1,13 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { browserBridge } from './browser'
 import { readLocalJevUsage } from './jev-ledger'
-import { footerText, footerTooltip } from './presentation'
+import {
+  clampDisplayText,
+  footerText,
+  footerTooltip,
+  STATUS_BAR_TEXT_MAX,
+  STATUS_BAR_TOOLTIP_MAX
+} from './presentation'
 import type {
   BrowserBridge,
   BrowserTarget,
@@ -46,6 +52,36 @@ function savedConnection(value: unknown): SavedConnection | null {
   return { tabId: saved.tabId, profileId: saved.profileId, worktreeId: saved.worktreeId, identityKey: saved.identityKey }
 }
 
+function safeToken(value: unknown): string | null {
+  return typeof value === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(value) ? value : null
+}
+
+function sanitizedErrorCode(err: unknown): string {
+  if (typeof err !== 'object' || err === null) return 'unknown'
+  const record = err as Record<string, unknown>
+  const name = safeToken(record.name)
+  const code = safeToken(record.code)
+  if (Array.isArray(record.issues) && record.issues.length > 0) {
+    const first = record.issues[0]
+    if (typeof first === 'object' && first !== null) {
+      const issue = first as Record<string, unknown>
+      const issueCode = safeToken(issue.code)
+      const pathParts = Array.isArray(issue.path)
+        ? issue.path
+            .slice(0, 3)
+            .map((part) => (typeof part === 'number' && Number.isInteger(part) ? String(part) : safeToken(part)))
+            .filter((part): part is string => part !== null)
+        : []
+      if (issueCode) {
+        const suffix = pathParts.length > 0 ? `@${pathParts.join('.')}` : ''
+        return name ? `${name}:${issueCode}${suffix}` : `${issueCode}${suffix}`
+      }
+    }
+  }
+  if (code) return name ? `${name}:${code}` : code
+  return name ?? 'unknown'
+}
+
 export function createWorker(bridge: BrowserBridge, readJev = readLocalJevUsage) {
   let stop: (() => void) | undefined
 
@@ -73,9 +109,13 @@ export function createWorker(bridge: BrowserBridge, readJev = readLocalJevUsage)
         'connection-required': '연결 확인', unavailable: '집계 대기', error: '조회 실패'
       }[value.status]
       await orca.host.call('statusBar.update', {
-        id: 'usage', text: snapshot ? footerText(snapshot) : `OG ${label}`,
+        id: 'usage',
+        text: clampDisplayText(snapshot ? footerText(snapshot) : `OG ${label}`, STATUS_BAR_TEXT_MAX),
         tone: snapshot || value.refreshing ? 'neutral' : 'warning',
-        tooltip: snapshot ? footerTooltip(snapshot) : `${value.message}\n오른쪽 OpenGateway Usage 패널에서 확인할 수 있습니다.`,
+        tooltip: clampDisplayText(
+          snapshot ? footerTooltip(snapshot) : `${value.message}\n오른쪽 OpenGateway Usage 패널에서 확인할 수 있습니다.`,
+          STATUS_BAR_TOOLTIP_MAX
+        ),
         visible: true
       })
     }
@@ -85,8 +125,10 @@ export function createWorker(bridge: BrowserBridge, readJev = readLocalJevUsage)
       state = { ...state, connected: connection?.identityKey != null }
       const value = state
       orca.panels.post('usage.changed', value)
-      paint = paint.then(() => render(value)).catch(() => {
-        if (!stopped) orca.log('OpenGateway status bar update failed; no account data logged.')
+      paint = paint.then(() => render(value)).catch((err: unknown) => {
+        if (!stopped) {
+          orca.log(`OpenGateway status bar update failed (${sanitizedErrorCode(err)}); no account data logged.`)
+        }
       })
     }
 
@@ -102,10 +144,13 @@ export function createWorker(bridge: BrowserBridge, readJev = readLocalJevUsage)
     function start(work: () => Promise<void>): UsageState {
       if (stopped || operation) return state
       clearTimeout(timer)
-      state = {
-        ...state, status: 'loading', snapshot: null, refreshing: true,
-        canConnect: false, confirmationKey: null, message: 'OpenGateway 연결을 복구하고 조회하고 있습니다.'
-      }
+      const keepSnapshot = state.status === 'ready' && state.snapshot !== null
+      state = keepSnapshot
+        ? { ...state, refreshing: true }
+        : {
+            ...state, status: 'loading', snapshot: null, refreshing: true,
+            canConnect: false, confirmationKey: null, message: 'OpenGateway 연결을 복구하고 조회하고 있습니다.'
+          }
       publish()
       operation = work().catch(() => {
         if (!stopped) state = {

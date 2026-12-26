@@ -293,7 +293,7 @@ test('attaches jev usage when both day and month spend-analysis expose finite je
   })
 })
 
-test('omits jev when breakdown is partial or lacks finite spend', async () => {
+test('parses nested models[].current spend and billedCalls for jev-omni', async () => {
   const { result } = await run({
     replies: [
       user(12.5),
@@ -302,7 +302,143 @@ test('omits jev when breakdown is partial or lacks finite spend', async () => {
           available: true,
           window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
           totals: { current: { spend: 1.5 } },
-          models: [{ model: 'deepseek/v4', spend: 1.5 }],
+          models: [
+            { model: 'sionic-ai/jev-omni', current: { spend: 0.25, billedCalls: 4 } },
+            { model: 'deepseek/v4', current: { spend: 1.25, billedCalls: 10 } },
+          ],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 7.25 } },
+          models: [
+            { model: 'sionic-ai/jev-omni', current: { spend: 1.75, billedCalls: 25 } },
+          ],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 1.5,
+      monthUsd: 7.25,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+      jev: {
+        monthUsd: 1.75,
+        todayUsd: 0.25,
+        monthCalls: 25,
+        todayCalls: 4,
+        unpricedCalls: 0,
+        source: 'opengateway',
+        status: 'ok',
+      },
+    },
+  })
+})
+
+test('uses zero for today jev when today breakdown exists without jev row while month has jev spend', async () => {
+  const { result } = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 1.5 } },
+          models: [],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 7.25 } },
+          models: [{ model: 'sionic-ai/jev-omni', current: { spend: 1.75, billedCalls: 12 } }],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 1.5,
+      monthUsd: 7.25,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+      jev: {
+        monthUsd: 1.75,
+        todayUsd: 0,
+        monthCalls: 12,
+        todayCalls: 0,
+        unpricedCalls: 0,
+        source: 'opengateway',
+        status: 'ok',
+      },
+    },
+  })
+})
+
+test('marks jev status zero when month and today spend and calls are all zero', async () => {
+  const { result } = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 0 } },
+          models: [{ model: 'sionic-ai/jev-omni', current: { spend: 0, billedCalls: 0 } }],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 0 } },
+          models: [{ model: 'sionic-ai/jev-omni', current: { spend: 0, billedCalls: 0 } }],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 0,
+      monthUsd: 0,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+      jev: {
+        monthUsd: 0,
+        todayUsd: 0,
+        monthCalls: 0,
+        todayCalls: 0,
+        unpricedCalls: 0,
+        source: 'opengateway',
+        status: 'zero',
+      },
+    },
+  })
+})
+
+test('omits jev when today lacks breakdown array or jev spend is non-finite', async () => {
+  const missingTodayBreakdown = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 1.5 } },
         },
       },
       {
@@ -315,7 +451,40 @@ test('omits jev when breakdown is partial or lacks finite spend', async () => {
       },
     ],
   })
-  assert.deepEqual(result, {
+  assert.deepEqual(missingTodayBreakdown.result, {
+    ok: true,
+    snapshot: {
+      balanceUsd: 12.5,
+      todayUsd: 1.5,
+      monthUsd: 7.25,
+      updatedAt: Date.parse('2024-03-15T12:00:00.000Z'),
+      periodDay: '2024-03-15',
+      periodMonth: '2024-03',
+    },
+  })
+
+  const nonFiniteSpend = await run({
+    replies: [
+      user(12.5),
+      {
+        body: {
+          available: true,
+          window: { start: '2024-03-14T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 1.5 } },
+          models: [{ model: 'sionic-ai/jev-omni', current: { spend: '1.5', billedCalls: 1 } }],
+        },
+      },
+      {
+        body: {
+          available: true,
+          window: { start: '2024-02-29T15:00:00.000Z', end: '2024-03-15T15:00:00.000Z' },
+          totals: { current: { spend: 7.25 } },
+          models: [{ model: 'sionic-ai/jev-omni', current: { spend: 1.75, billedCalls: 2 } }],
+        },
+      },
+    ],
+  })
+  assert.deepEqual(nonFiniteSpend.result, {
     ok: true,
     snapshot: {
       balanceUsd: 12.5,
