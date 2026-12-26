@@ -4,6 +4,16 @@ const GAUGE_CELLS = 5
 const FILLED = '■'
 const EMPTY = '□'
 
+export const STATUS_BAR_TEXT_MAX = 64
+export const STATUS_BAR_TOOLTIP_MAX = 256
+
+export function clampDisplayText(value: string, max: number): string {
+  if (max <= 0) return ''
+  if (value.length <= max) return value
+  if (max === 1) return '…'
+  return `${value.slice(0, max - 1).trimEnd()}…`
+}
+
 const usd2 = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -85,6 +95,14 @@ function jevStatusLabel(jev: JevUsageSummary): string {
   return '조회 불가'
 }
 
+export function formatJevTooltip(jev?: JevUsageSummary | null): string {
+  if (!jev || jev.status === 'zero') return '사용 없음 ($0.00)'
+  if (jev.status === 'unpriced') return `미확인(${jev.unpricedCalls}건)`
+  if (jev.status === 'unavailable' || jev.monthUsd == null || !Number.isFinite(jev.monthUsd)) return '조회 불가'
+  const todayText = jev.todayUsd != null && Number.isFinite(jev.todayUsd) ? formatUsdDetail(jev.todayUsd) : '—'
+  return `월 ${formatUsdDetail(jev.monthUsd)} / 오늘 ${todayText} (${jev.monthCalls}/${jev.todayCalls}회)`
+}
+
 export function formatJevSummary(jev?: JevUsageSummary | null): string {
   if (!jev || jev.status === 'zero') {
     return '이번 달 $0.00 / 오늘 $0.00 · 호출 이번 달 0회 / 오늘 0회 · 로컬 원장 없음 · 사용 없음'
@@ -124,7 +142,10 @@ export function monthShare(snapshot: Pick<UsageSnapshot, 'monthUsd' | 'balanceUs
 
 export function footerText(snapshot: UsageSnapshot): string {
   const share = monthShare(snapshot)
-  return `OG ${formatUsd2(snapshot.monthUsd)} / ${formatUsd2(snapshot.balanceUsd)} (${share ? share.compactPercent : '—'}) · ${formatJevFooter(snapshot.jev)}`
+  return clampDisplayText(
+    `OG ${formatUsd2(snapshot.monthUsd)} / ${formatUsd2(snapshot.balanceUsd)} (${share ? share.compactPercent : '—'}) · ${formatJevFooter(snapshot.jev)}`,
+    STATUS_BAR_TEXT_MAX
+  )
 }
 
 export function footerTooltip(snapshot: UsageSnapshot): string {
@@ -132,15 +153,13 @@ export function footerTooltip(snapshot: UsageSnapshot): string {
   const updated = Number.isFinite(snapshot.updatedAt)
     ? `${stamp.format(new Date(snapshot.updatedAt))} KST`
     : '—'
-  return [
-    'OpenGateway · USD · Asia/Seoul',
-    `이번 달 사용 ${formatUsd2(snapshot.monthUsd)} / 현재 잔액 ${formatUsd2(snapshot.balanceUsd)}`,
-    `사용 비중 ${share ? share.percent : '계산 불가'} (이번 달 사용액 ÷ (이번 달 사용액 + 현재 잔액))`,
+  return clampDisplayText([
+    `OpenGateway · ${snapshot.periodMonth.trim() || '—'} (KST)`,
+    `이번 달 ${formatUsd2(snapshot.monthUsd)} / 잔액 ${formatUsd2(snapshot.balanceUsd)} · 비중 ${share ? share.percent : '계산 불가'}`,
     `오늘 (${snapshot.periodDay.trim() || '—'}) ${formatUsdDetail(snapshot.todayUsd)}`,
-    `Jev-Omni · ${formatJevSummary(snapshot.jev)}`,
-    `기간 ${snapshot.periodMonth.trim() || '—'} (KST) · 업데이트 ${updated}`,
-    '비중은 월 예산이나 최초 충전 금액 기준이 아닙니다 · 5분 자동 갱신'
-  ].join('\n')
+    `Jev-Omni · ${formatJevTooltip(snapshot.jev)}`,
+    `업데이트 ${updated} · 5분 자동 갱신`
+  ].join('\n'), STATUS_BAR_TOOLTIP_MAX)
 }
 
 function gaugeOf(ratio: number): string {
